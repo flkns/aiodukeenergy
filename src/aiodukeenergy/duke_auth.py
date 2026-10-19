@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -40,7 +41,6 @@ _AUTH_TOKEN_URL = _BASE_URL / "login" / "auth-token"
 
 # Duke Energy API credentials (from mobile app)
 _DE_CLIENT_ID = "M3NFEWMbwDjQz0zlxI671TaVLyJZYgkgWmiG0qz68wIT78gM"
-_DE_CLIENT_SECRET = "X8cvUgTvJA87UStLu1ONuCXzGqod6mJ0kAxwLJe3NGDMXmapO5YEGgCcJH1X0wFO"  # noqa: S105
 
 
 class AbstractDukeEnergyAuth(ABC):
@@ -59,8 +59,8 @@ class AbstractDukeEnergyAuth(ABC):
 
     Example subclass for Home Assistant:
         class HADukeEnergyAuth(AbstractDukeEnergyAuth):
-            def __init__(self, websession, oauth_session):
-                super().__init__(websession)
+            def __init__(self, websession, oauth_session, **kwargs):
+                super().__init__(websession, **kwargs)
                 self._oauth_session = oauth_session
 
             async def async_get_id_token(self) -> str:
@@ -68,15 +68,30 @@ class AbstractDukeEnergyAuth(ABC):
                 return await self._oauth_session.async_get_id_token()
     """
 
-    def __init__(self, session: aiohttp.ClientSession, timeout: int = 10) -> None:
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        *,
+        timeout: int = 10,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+    ) -> None:
         """
         Initialize the auth provider.
 
         :param session: aiohttp client session for making requests.
         :param timeout: Request timeout in seconds.
+        :param client_id: Duke Energy Client ID.
+        :param client_secret: Duke Energy Client Secret.
         """
         self._session = session
         self._timeout = timeout
+        self._client_id = (
+            client_id or os.environ.get("DUKE_ENERGY_CLIENT_ID") or _DE_CLIENT_ID
+        )
+        self._client_secret = client_secret or os.environ.get(
+            "DUKE_ENERGY_CLIENT_SECRET"
+        )
         self._de_access_token: str | None = None
         self._de_token_issued_at: datetime | None = None
         self._de_token_expires_in: int | None = None
@@ -174,9 +189,12 @@ class AbstractDukeEnergyAuth(ABC):
         exchanging the Auth0 id_token via their /login/auth-token endpoint.
 
         :param id_token: The Auth0 ID token to exchange.
-        :raises DukeEnergyAuthError: If the exchange fails.
+        :raises DukeEnergyAuthError: If the exchange fails or secret is missing.
         """
-        credentials = f"{_DE_CLIENT_ID}:{_DE_CLIENT_SECRET}"
+        if not self._client_secret:
+            raise DukeEnergyAuthError("DUKE_ENERGY_CLIENT_SECRET is missing.")
+
+        credentials = f"{self._client_id}:{self._client_secret}"
         auth_header = base64.b64encode(credentials.encode()).decode()
 
         headers = {
@@ -312,10 +330,13 @@ class DukeEnergyAuth(AbstractDukeEnergyAuth):
         self,
         session: aiohttp.ClientSession,
         auth0_client: Auth0Client,
+        *,
         timeout: int = 10,
         access_token: str | None = None,
         refresh_token: str | None = None,
         id_token: str | None = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
     ) -> None:
         """
         Initialize with session and Auth0Client.
@@ -326,8 +347,15 @@ class DukeEnergyAuth(AbstractDukeEnergyAuth):
         :param access_token: Pre-obtained Auth0 access token.
         :param refresh_token: Pre-obtained Auth0 refresh token.
         :param id_token: Pre-obtained Auth0 ID token.
+        :param client_id: Duke Energy Client ID.
+        :param client_secret: Duke Energy Client Secret.
         """
-        super().__init__(session, timeout)
+        super().__init__(
+            session,
+            timeout=timeout,
+            client_id=client_id,
+            client_secret=client_secret,
+        )
         self._auth0_client = auth0_client
         self._access_token: str | None = access_token
         self._refresh_token: str | None = refresh_token
