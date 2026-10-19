@@ -265,6 +265,16 @@ def setup_auth_mocks(mocked, mock_duke_token_response, mock_auth0_token_response
         )
 
 
+@pytest.fixture(autouse=True)
+def _set_env_vars():
+    """Set environment variables for tests."""
+    import os
+
+    os.environ["DUKE_ENERGY_CLIENT_SECRET"] = "dummy_secret"  # noqa: S105
+    yield
+    os.environ.pop("DUKE_ENERGY_CLIENT_SECRET", None)
+
+
 @pytest.fixture
 def mock_session():
     """Create a mock aiohttp session."""
@@ -382,7 +392,7 @@ class TestCodeExchange:
             auth0_client = Auth0Client(session)
 
             # Generate auth URL first (to get code_verifier)
-            auth_url, state, code_verifier = auth0_client.get_authorization_url()
+            _auth_url, _state, code_verifier = auth0_client.get_authorization_url()
 
             auth = DukeEnergyAuth(session, auth0_client)
 
@@ -724,17 +734,17 @@ class TestUsageAPI:
                 timestamps = sorted(result["data"].keys())
                 for i in range(1, len(timestamps)):
                     time_diff = timestamps[i] - timestamps[i - 1]
-                    assert time_diff == timedelta(
-                        hours=1
-                    ), f"Expected 1 hour difference, got {time_diff}"
+                    assert time_diff == timedelta(hours=1), (
+                        f"Expected 1 hour difference, got {time_diff}"
+                    )
 
                 # The 1 AM on day 2 should have the first value, not the duplicate
                 day2_1am = start + timedelta(days=1, hours=1)
                 if day2_1am in result["data"]:
                     energy_value = result["data"][day2_1am]["energy"]
-                    assert (
-                        energy_value != 900.0
-                    ), "Should not have the duplicate hour value (900.0)"
+                    assert energy_value != 900.0, (
+                        "Should not have the duplicate hour value (900.0)"
+                    )
 
 
 class TestErrorHandling:
@@ -772,6 +782,25 @@ class TestErrorHandling:
 
             with pytest.raises(DukeEnergyTokenExpiredError):
                 await auth.async_get_id_token()
+
+    @pytest.mark.asyncio
+    async def test_missing_client_secret(self):
+        """Test that missing client secret raises an error."""
+        import os
+
+        from aiodukeenergy import DukeEnergyAuthError
+
+        # Remove the dummy secret added by the fixture
+        os.environ.pop("DUKE_ENERGY_CLIENT_SECRET", None)
+
+        async with aiohttp.ClientSession() as session:
+            auth0_client = Auth0Client(session)
+            auth = DukeEnergyAuth(session, auth0_client)
+
+            with pytest.raises(
+                DukeEnergyAuthError, match=r"DUKE_ENERGY_CLIENT_SECRET is missing\."
+            ):
+                await auth._exchange_for_duke_token(_create_test_jwt())
 
     @pytest.mark.asyncio
     async def test_auth0_token_exchange_failure(self):

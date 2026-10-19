@@ -18,6 +18,7 @@ import base64
 import hashlib
 import json
 import logging
+import os
 import re
 import secrets
 from datetime import datetime, timezone
@@ -136,16 +137,22 @@ class Auth0Client:
     def __init__(
         self,
         session: aiohttp.ClientSession,
+        *,
         timeout: int = 10,
+        client_id: str | None = None,
     ) -> None:
         """
         Initialize the Auth0 client.
 
         :param session: The aiohttp session to use for requests.
         :param timeout: Request timeout in seconds.
+        :param client_id: Override the Auth0 client ID.
         """
         self.session = session
         self.timeout = timeout
+        self._client_id = (
+            client_id or os.environ.get("DUKE_ENERGY_AUTH0_CLIENT_ID") or _CLIENT_ID
+        )
         self._code_verifier: str | None = None
 
     def get_authorization_url(self) -> tuple[str, str, str]:
@@ -167,7 +174,7 @@ class Auth0Client:
         nonce = _generate_nonce()
 
         params = {
-            "client_id": _CLIENT_ID,
+            "client_id": self._client_id,
             "scope": "openid profile email offline_access",
             "redirect_uri": _REDIRECT_URI,
             "response_type": "code",
@@ -222,7 +229,7 @@ class Auth0Client:
             headers=headers,
             json={
                 "grant_type": "authorization_code",
-                "client_id": _CLIENT_ID,
+                "client_id": self._client_id,
                 "code_verifier": self._code_verifier,
                 "code": code,
                 "redirect_uri": _REDIRECT_URI,
@@ -263,7 +270,7 @@ class Auth0Client:
             headers=headers,
             json={
                 "grant_type": "refresh_token",
-                "client_id": _CLIENT_ID,
+                "client_id": self._client_id,
                 "refresh_token": refresh_token,
             },
             timeout=self.timeout,
